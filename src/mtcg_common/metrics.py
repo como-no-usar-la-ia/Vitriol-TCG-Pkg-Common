@@ -8,6 +8,8 @@ Standard metrics:
 - http_request_duration_seconds: Histogram for request latency
 - http_requests_in_progress: Gauge for in-flight requests
 - service_info: Info metric for service metadata
+
+Raw ASGI implementation to support WebSocket connections.
 """
 
 import re
@@ -22,8 +24,6 @@ from prometheus_client import (
     generate_latest,
     start_http_server,
 )
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -73,13 +73,15 @@ def init_metrics(
     })
 
 
-class PrometheusASGIMiddleware(BaseHTTPMiddleware):
+class PrometheusASGIMiddleware:
     """ASGI middleware for Prometheus metrics collection.
 
     Tracks:
     - Request count by method, endpoint, and status
     - Request latency histogram
     - Requests in progress gauge
+
+    Raw ASGI implementation to support WebSocket connections.
 
     Usage:
         app.add_middleware(PrometheusASGIMiddleware)
@@ -92,14 +94,25 @@ class PrometheusASGIMiddleware(BaseHTTPMiddleware):
             app: ASGI application
             app_name: Name of the application for labeling
         """
-        super().__init__(app)
+        self.app = app
         self.app_name = app_name
 
-    async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        """Process request and track metrics."""
-        # Get method and path
-        method = request.method
-        path = request.url.path
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """ASGI entry point.
+
+        Args:
+            scope: ASGI scope
+            receive: ASGI receive callable
+            send: ASGI send callable
+        """
+        # Pass through WebSocket and other non-HTTP connections directly
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # Get method and path from scope
+        method = scope.get("method", "")
+        path = scope.get("path", "")
 
         # Normalize path (replace IDs with placeholders)
         normalized_path = self._normalize_path(path)
@@ -112,12 +125,19 @@ class PrometheusASGIMiddleware(BaseHTTPMiddleware):
 
         # Track latency
         start_time = time.perf_counter()
+        status = 200  # Default status
+
+        # Wrap send to capture status code
+        async def send_wrapper(message: dict) -> None:
+            """Wrapper to capture response status code."""
+            nonlocal status
+            if message.get("type") == "http.response.start":
+                status = message.get("status", 200)
+            await send(message)
 
         try:
-            response = await call_next(request)
-            status = response.status_code
-            return response
-        except Exception as e:
+            await self.app(scope, receive, send_wrapper)
+        except Exception:
             # Track exceptions as 500 status
             status = 500
             raise
