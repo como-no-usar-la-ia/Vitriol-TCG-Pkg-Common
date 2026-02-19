@@ -53,6 +53,51 @@ service_info = Info(
     "Service metadata",
 )
 
+# NATS Worker metrics
+nats_messages_processed_total = Counter(
+    "nats_messages_processed_total",
+    "Total NATS messages processed",
+    ["service", "consumer", "status"],  # status: success, error, retry
+)
+
+nats_message_duration_seconds = Histogram(
+    "nats_message_duration_seconds",
+    "NATS message processing duration",
+    ["service", "consumer", "subject"],
+    buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0),
+)
+
+nats_messages_in_flight = Gauge(
+    "nats_messages_in_flight",
+    "NATS messages currently being processed",
+    ["service", "consumer"],
+)
+
+nats_consumer_lag = Gauge(
+    "nats_consumer_lag",
+    "NATS consumer lag (unprocessed messages)",
+    ["service", "consumer", "stream"],
+)
+
+nats_dlq_messages_total = Counter(
+    "nats_dlq_messages_total",
+    "Total messages sent to Dead Letter Queue",
+    ["service", "consumer", "original_subject"],
+)
+
+nats_outbox_events_published_total = Counter(
+    "nats_outbox_events_published_total",
+    "Total events published from outbox",
+    ["service", "event_type", "status"],  # status: success, error
+)
+
+nats_outbox_relay_duration_seconds = Histogram(
+    "nats_outbox_relay_duration_seconds",
+    "Outbox relay batch processing duration",
+    ["service"],
+    buckets=(0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0),
+)
+
 
 def init_metrics(
     service_name: str,
@@ -235,6 +280,7 @@ def start_metrics_server(port: int = 9091) -> None:
 
 # Convenience exports
 __all__ = [
+    # HTTP metrics
     "http_requests_total",
     "http_request_duration_seconds",
     "http_requests_in_progress",
@@ -243,4 +289,141 @@ __all__ = [
     "PrometheusASGIMiddleware",
     "metrics_endpoint",
     "start_metrics_server",
+    # NATS worker metrics
+    "nats_messages_processed_total",
+    "nats_message_duration_seconds",
+    "nats_messages_in_flight",
+    "nats_consumer_lag",
+    "nats_dlq_messages_total",
+    "nats_outbox_events_published_total",
+    "nats_outbox_relay_duration_seconds",
+    # Helper classes
+    "NATSMessageTracker",
+    "OutboxRelayTracker",
 ]
+
+
+class NATSMessageTracker:
+    """Context manager for tracking NATS message processing.
+
+    Automatically records processing time and status.
+
+    Usage:
+        with NATSMessageTracker("catalog", "catalog-consumer", "evt.ingest.accepted.v1") as tracker:
+            # Process message...
+            tracker.success()  # or tracker.error() on failure
+    """
+
+    def __init__(self, service: str, consumer: str, subject: str) -> None:
+        """Initialize tracker.
+
+        Args:
+            service: Service name (e.g., "catalog", "library")
+            consumer: Consumer name (e.g., "catalog-consumer", "outbox-relay")
+            subject: NATS subject of the message
+        """
+        self.service = service
+        self.consumer = consumer
+        self.subject = subject
+        self._status = "success"
+        self._start_time: float | None = None
+
+    def success(self) -> None:
+        """Mark message as successfully processed."""
+        self._status = "success"
+
+    def error(self) -> None:
+        """Mark message processing as failed."""
+        self._status = "error"
+
+    def retry(self) -> None:
+        """Mark message for retry."""
+        self._status = "retry"
+
+    def __enter__(self) -> "NATSMessageTracker":
+        """Enter context - start tracking."""
+        self._start_time = time.perf_counter()
+        nats_messages_in_flight.labels(
+            service=self.service,
+            consumer=self.consumer,
+        ).inc()
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Exit context - record metrics."""
+        # Calculate duration
+        duration = time.perf_counter() - self._start_time if self._start_time else 0
+
+        # If exception occurred, mark as error
+        if exc_type is not None:
+            self._status = "error"
+
+        # Record metrics
+        nats_message_duration_seconds.labels(
+            service=self.service,
+            consumer=self.consumer,
+            subject=self.subject,
+        ).observe(duration)
+
+        nats_messages_processed_total.labels(
+            service=self.service,
+            consumer=self.consumer,
+            status=self._status,
+        ).inc()
+
+        nats_messages_in_flight.labels(
+            service=self.service,
+            consumer=self.consumer,
+        ).dec()
+
+
+class OutboxRelayTracker:
+    """Context manager for tracking outbox relay batch processing.
+
+    Usage:
+        with OutboxRelayTracker("catalog") as tracker:
+            # Process batch...
+            tracker.record_success("evt.catalog.resolved.v1", 5)
+            tracker.record_error("evt.catalog.resolved.v1", 1)
+    """
+
+    def __init__(self, service: str) -> None:
+        """Initialize tracker.
+
+        Args:
+            service: Service name (e.g., "catalog", "library")
+        """
+        self.service = service
+        self._start_time: float | None = None
+        self._success_counts: dict[str, int] = {}
+        self._error_counts: dict[str, int] = {}
+
+    def record_success(self, event_type: str, count: int = 1) -> None:
+        """Record successful event publication."""
+        self._success_counts[event_type] = self._success_counts.get(event_type, 0) + count
+        nats_outbox_events_published_total.labels(
+            service=self.service,
+            event_type=event_type,
+            status="success",
+        ).inc(count)
+
+    def record_error(self, event_type: str, count: int = 1) -> None:
+        """Record failed event publication."""
+        self._error_counts[event_type] = self._error_counts.get(event_type, 0) + count
+        nats_outbox_events_published_total.labels(
+            service=self.service,
+            event_type=event_type,
+            status="error",
+        ).inc(count)
+
+    def __enter__(self) -> "OutboxRelayTracker":
+        """Enter context - start tracking."""
+        self._start_time = time.perf_counter()
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        """Exit context - record duration."""
+        duration = time.perf_counter() - self._start_time if self._start_time else 0
+        nats_outbox_relay_duration_seconds.labels(
+            service=self.service,
+        ).observe(duration)
