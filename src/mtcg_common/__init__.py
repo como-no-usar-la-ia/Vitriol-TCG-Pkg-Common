@@ -3,7 +3,6 @@
 __version__ = "0.1.0"
 
 from mtcg_common.config import BaseServiceSettings
-from mtcg_common.database import BaseDatabaseManager
 
 # Observability
 from mtcg_common.logging import (
@@ -21,12 +20,14 @@ from mtcg_common.metrics import (
     service_info,
 )
 
-# Database metrics (TODO: implement with SQLAlchemy events)
-import mtcg_common.db_metrics as db_metrics
+# NOTE: BaseDatabaseManager and db_metrics are NOT imported here because they
+# require SQLAlchemy, which not all services have installed (e.g. OCR service).
+# Import them directly from their sub-modules where needed:
+#   from mtcg_common.database import BaseDatabaseManager
+#   from mtcg_common import db_metrics
 
 __all__ = [
     "BaseServiceSettings",
-    "BaseDatabaseManager",
     # Logging
     "configure_logging",
     "get_logger",
@@ -39,6 +40,4 @@ __all__ = [
     "http_request_duration_seconds",
     "http_requests_in_progress",
     "service_info",
-    # DB Metrics (placeholder)
-    "db_metrics",
 ]
