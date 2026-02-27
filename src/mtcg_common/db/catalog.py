@@ -103,6 +103,13 @@ class CatalogItem(Base):
     set_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
     collector_number: Mapped[str] = mapped_column(String(20), nullable=False)
 
+    # Multilingual printed names (populated by import-translations CLI command)
+    printed_name_es: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    printed_name_fr: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    printed_name_it: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    printed_name_pt: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    printed_name_de: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
     # Card details
     rarity: Mapped[str | None] = mapped_column(String(20))
     type_line: Mapped[str | None] = mapped_column(String(300))
@@ -173,7 +180,7 @@ class CatalogItem(Base):
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for API responses."""
-        return {
+        result: dict[str, Any] = {
             "id": str(self.id),
             "game_id": str(self.game_id),
             "set_code": self.set_code,
@@ -198,6 +205,12 @@ class CatalogItem(Base):
             "is_digital": self.is_digital,
             "attributes": self.attributes,
         }
+        # Include multilingual printed names only when populated
+        for lang in ("es", "fr", "it", "pt", "de"):
+            val = getattr(self, f"printed_name_{lang}", None)
+            if val:
+                result[f"printed_name_{lang}"] = val
+        return result
 
 
 class CatalogItemExternalId(Base):
