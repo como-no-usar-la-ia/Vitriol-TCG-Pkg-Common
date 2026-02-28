@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -133,9 +133,15 @@ class CatalogItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
-    # Unique constraint
+    # Unique constraint and indexes
     __table_args__ = (
         UniqueConstraint("game_id", "set_code", "collector_number", name="uq_catalog_item"),
+        # Functional index for case-insensitive prefix searches in autocomplete
+        # text_pattern_ops enables LIKE 'prefix%' optimization
+        Index(
+            "idx_catalog_item_canonical_name_lower",
+            text("lower(canonical_name) text_pattern_ops"),
+        ),
     )
 
     # Relationships (lazy="raise" to prevent accidental loading from non-owner services)
