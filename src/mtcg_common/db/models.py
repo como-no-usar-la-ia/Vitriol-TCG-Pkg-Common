@@ -4,22 +4,125 @@ These models are used across multiple services and should be imported
 from this module rather than duplicated in each service.
 
 Models included:
+- Base: DeclarativeBase compartido para todos los modelos
 - OutboxEvent: Outbox pattern for reliable event publishing
 - ProcessedEvent: Track processed events for idempotency
 - OutboxPoison: Poison queue for failed events
+- Tenant: Multi-tenancy (compartido por Auth, Library, BFF)
+- AuthUser: Usuario autenticado (compartido por Auth, Social, BFF)
+- UserRole: Roles de usuario (enum)
+- TokenType: Tipos de one-time tokens (enum)
 """
 
 import datetime
 import uuid
+from enum import Enum
 
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utc_now() -> datetime.datetime:
+    """Return current UTC datetime (timezone-aware)."""
+    return datetime.datetime.now(datetime.UTC)
 
 
 class Base(DeclarativeBase):
     """Base class for all shared models."""
     pass
+
+
+class UserRole(str, Enum):
+    """Roles de usuario para autorización."""
+
+    USER = "user"
+    ADMIN = "admin"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+class TokenType(str, Enum):
+    """Tipos de one-time tokens."""
+
+    PASSWORD_RESET = "password_reset"
+    EMAIL_VERIFICATION = "email_verification"
+
+    def __str__(self) -> str:
+        return self.value
+
+
+class Tenant(Base):
+    """Tenant para multi-tenancy. Compartido por Auth, Library, Social."""
+
+    __tablename__ = "tenant"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    settings: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+
+    def __repr__(self) -> str:
+        return f"<Tenant(id={self.id}, code={self.code}, name={self.name})>"
+
+
+class AuthUser(Base):
+    """Usuario autenticado. Compartido por Auth, Social, BFF.
+
+    Las relaciones (refresh_tokens, audit_logs) se definen en cada servicio
+    que las necesite, no aquí, para evitar acoplamiento entre servicios.
+    """
+
+    __tablename__ = "auth_user"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+
+    # Tenant y user identification
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=False, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=False, default=uuid.uuid4
+    )
+
+    # Authentication
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    # User info
+    full_name: Mapped[str | None] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(50), nullable=False, default="user")
+    avatar_id: Mapped[str] = mapped_column(String(50), nullable=False, default="mercury")
+
+    # Account status
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verified_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Timestamps
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
+    )
+    last_login_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<AuthUser(id={self.id}, email={self.email}, role={self.role})>"
 
 
 class OutboxEvent(Base):

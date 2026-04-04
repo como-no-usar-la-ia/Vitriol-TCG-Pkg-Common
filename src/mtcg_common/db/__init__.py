@@ -1,6 +1,15 @@
 """Shared database models for MTCG microservices."""
 
-from mtcg_common.db.models import Base, OutboxEvent, ProcessedEvent, OutboxPoison
+from mtcg_common.db.models import (
+    AuthUser,
+    Base,
+    OutboxEvent,
+    OutboxPoison,
+    ProcessedEvent,
+    Tenant,
+    TokenType,
+    UserRole,
+)
 from mtcg_common.db.catalog import (
     Game,
     GameFormat,
@@ -17,6 +26,11 @@ __all__ = [
     "OutboxEvent",
     "ProcessedEvent",
     "OutboxPoison",
+    # Auth models (shared across services)
+    "AuthUser",
+    "Tenant",
+    "UserRole",
+    "TokenType",
     # Catalog models (shared across services)
     "Game",
     "GameFormat",
