@@ -80,6 +80,13 @@ class BaseServiceSettings(BaseSettings):
         description="Database wait interval in seconds",
     )
 
+    # Shared secret para autenticación inter-servicio (BFF → downstream)
+    # Vacío = sin validación (modo dev). En producción debe tener un valor.
+    internal_api_secret: str = Field(
+        default="",
+        description="Shared secret for internal API authentication. Empty = skip validation (dev mode).",
+    )
+
     # NATS Reconnection - reads from NATS_MAX_RECONNECT_ATTEMPTS env var
     nats_max_reconnect_attempts: int | None = Field(
         default_factory=lambda: int(os.environ.get("NATS_MAX_RECONNECT_ATTEMPTS", "-1")) if os.environ.get("NATS_MAX_RECONNECT_ATTEMPTS") is not None else None,
