@@ -1,0 +1,10 @@
+variables:
+  PACKAGE_NAME: mtcg-common
+  PYTHON_VERSION: "3.11"
+  # Todos los servicios dependen de mtcg-common
+  DOWNSTREAM_SERVICES: "auth bff catalog library ingest search ocr vector rules"
+
+include:
+  - project: '$CI_PROJECT_NAMESPACE/ci-templates'
+    file: '/templates/package.yml'
+    ref: master
